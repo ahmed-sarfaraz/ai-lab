@@ -1,0 +1,13 @@
+[project]
+name = "test-project"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.20.0",
+]
+[dependency-groups]
+dev = [
+    "pydantic>=2.13.5",
+    "pytest>=8.4.2",
+    "ruff>=0.17.7",
+]

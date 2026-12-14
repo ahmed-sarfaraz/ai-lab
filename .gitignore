@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment (uv recreates it from uv.lock)
+.venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+.env.*
+
+# Local LLM call logs (written by cost_logger.py)
+llm_calls.jsonl
+
+# macOS
+.DS_Store
