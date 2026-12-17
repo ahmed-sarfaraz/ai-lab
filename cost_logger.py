@@ -1,16 +1,16 @@
 """Log tokens, latency and cost for every LLM call.
 
 Each call is appended as one JSON line to a log file (llm_calls.jsonl by default),
-tagged with a conversation id. Token counts come from the `usage` object the API
-returns, never from our own estimates.
+tagged with a conversation id and a mode (chat, chat_stream, extract, ...). Token
+counts come from the `usage` object the API returns, never from our own estimates.
 
 In code:
     tracker = ConversationCost(model="claude-haiku-5-5")
-    usage = tracker.record(reply, latency_ms=850)
+    usage = tracker.record(reply, latency_ms=850, mode="chat")
     print(usage.line())
     print(tracker.summary())
 
-From the terminal (report over every logged conversation):
+From the terminal (report by conversation and by mode):
     uv run python cost_logger.py
 """
 
@@ -64,6 +64,9 @@ class CallUsage:
     input_cost: float | None
     output_cost: float | None
     ts: str = ""
+    # Fields below have defaults so log lines written before they existed still load.
+    mode: str = "chat"  # which kind of request: chat, chat_stream, extract, ...
+    ttft_ms: int | None = None  # time to first token; streamed calls only
 
     @property
     def total_input_tokens(self) -> int:
@@ -78,9 +81,10 @@ class CallUsage:
 
     def line(self) -> str:
         cost = "n/a" if self.cost is None else f"${self.cost:.6f}"
+        ttft = "" if self.ttft_ms is None else f" (first token {self.ttft_ms:,} ms)"
         return (
-            f"[turn {self.turn}] in {self.total_input_tokens:,} tok · "
-            f"out {self.output_tokens:,} tok · {self.latency_ms:,} ms · {cost}"
+            f"[{self.mode} #{self.turn}] in {self.total_input_tokens:,} tok · "
+            f"out {self.output_tokens:,} tok · {self.latency_ms:,} ms{ttft} · {cost}"
         )
 
 
@@ -112,7 +116,9 @@ class ConversationCost:
         self.conversation_id = uuid.uuid4().hex[:12]
         self.calls: list[CallUsage] = []
 
-    def record(self, reply, latency_ms: int) -> CallUsage:
+    def record(
+        self, reply, latency_ms: int, *, mode: str = "chat", ttft_ms: int | None = None
+    ) -> CallUsage:
         """Log one API reply (a Message or BetaMessage) and return its usage."""
         u = reply.usage
         model = reply.model or self.model
@@ -133,6 +139,8 @@ class ConversationCost:
             input_cost=input_cost,
             output_cost=output_cost,
             ts=datetime.now(UTC).isoformat(timespec="seconds"),
+            mode=mode,
+            ttft_ms=ttft_ms,
         )
         self.calls.append(call)
         try:
@@ -176,17 +184,20 @@ def load_calls(log_path: str | Path = DEFAULT_LOG) -> list[CallUsage]:
 
 
 def report(log_path: str | Path = DEFAULT_LOG) -> str:
-    """Per-conversation totals, then a grand total, from the log file."""
+    """Per-conversation totals, per-mode totals, then a grand total, from the log file."""
     calls = load_calls(log_path)
     if not calls:
         return f"No calls logged in {log_path}."
     by_conv: dict[str, list[CallUsage]] = defaultdict(list)
+    by_mode: dict[str, list[CallUsage]] = defaultdict(list)
     for c in calls:
         by_conv[c.conversation_id].append(c)
+        by_mode[c.mode].append(c)
     parts = [
-        format_totals(f"Conversation {cid} (started {cs[0].ts})", cs)
+        format_totals(f"Conversation {cid} [{cs[0].mode}] (started {cs[0].ts})", cs)
         for cid, cs in by_conv.items()
     ]
+    parts += [format_totals(f"MODE {mode}", cs) for mode, cs in sorted(by_mode.items())]
     parts.append(format_totals(f"ALL {len(by_conv)} conversations", calls))
     return "\n\n".join(parts)
 

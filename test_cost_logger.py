@@ -54,3 +54,32 @@ def test_conversation_totals_and_log(tmp_path):
     assert len(logged) == 2
     assert {c.conversation_id for c in logged} == {tracker.conversation_id}
     assert "ALL 1 conversations" in report(log)
+
+
+def test_mode_and_ttft_are_logged_and_reported(tmp_path):
+    log = tmp_path / "calls.jsonl"
+    chat = ConversationCost(model="claude-haiku-5-5", log_path=log)
+    chat.record(
+        fake_reply(inp=100, out=10), latency_ms=900, mode="chat_stream", ttft_ms=200
+    )
+    extract = ConversationCost(model="claude-haiku-5-5", log_path=log)
+    extract.record(fake_reply(inp=50, out=5), latency_ms=400, mode="extract")
+
+    logged = load_calls(log)
+    assert [c.mode for c in logged] == ["chat_stream", "extract"]
+    assert logged[0].ttft_ms == 200
+    assert "first token 200 ms" in logged[0].line()
+    text = report(log)
+    assert "MODE chat_stream" in text and "MODE extract" in text
+
+
+def test_old_log_lines_without_mode_still_load(tmp_path):
+    log = tmp_path / "old.jsonl"
+    log.write_text(
+        '{"conversation_id": "abc", "turn": 1, "model": "claude-haiku-5-5", '
+        '"input_tokens": 10, "cache_write_tokens": 0, "cache_read_tokens": 0, '
+        '"output_tokens": 5, "latency_ms": 100, "input_cost": 0.0, '
+        '"output_cost": 0.0, "ts": "2026-12-14T00:00:00+00:00"}\n'
+    )
+    [call] = load_calls(log)
+    assert call.mode == "chat" and call.ttft_ms is None
